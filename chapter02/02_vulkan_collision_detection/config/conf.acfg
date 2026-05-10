@@ -1,0 +1,36 @@
+# Application viewer config file
+version: 1.0
+
+settings:
+  selected-model: 2
+  selected-instance: 2
+  highlight-selection: false
+
+camera:
+  camera-position: [5.746331, 1.3709528, 5.575181]
+  camera-elevation: -7
+  camera-azimuth: 288.59995
+
+models:
+  - model-name: sphere.glb
+    model-file: assets/sphere.glb
+    collision-shape: 1
+  - model-name: box.glb
+    model-file: assets/box.glb
+    collision-shape: 2
+
+instances:
+  - model-file: sphere.glb
+    position: [0, 0, 0]
+    rotation: [0, 0, 0]
+    scale: 1
+    swap-axes: false
+    anim-clip-number: 0
+    anim-clip-speed: 1
+  - model-file: box.glb
+    position: [-1.6455998, 0, 2.1213353]
+    rotation: [0, 0, 0]
+    scale: 1
+    swap-axes: false
+    anim-clip-number: 0
+    anim-clip-speed: 1
