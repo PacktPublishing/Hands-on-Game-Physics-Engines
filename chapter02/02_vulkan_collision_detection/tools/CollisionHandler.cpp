@@ -1,17 +1,20 @@
 #include "CollisionHandler.h"
 
-#include <vector>
 #include <utility>
+#include <memory>
+
+#include "Enums.h"
+#include "InstanceSettings.h"
+#include "AssimpModel.h"
+#include "AssimpInstance.h"
 
 #include "Logger.h"
 
 void CollisionHander::findCollisionCandidates(ModelAndInstanceData& mModelInstData) {
-  std::vector<int> allInstanceIDs{};
-  allInstanceIDs.reserve(mModelInstData.miAssimpInstances.size() - 1);
-
   mCollisionCandidatePairs.clear();
   mCollisionCandidatePairs.reserve(mModelInstData.miAssimpInstances.size() - 1);
 
+  // start at index 1 because index zero contains a dummy/null instance
   for (size_t i = 1; i < mModelInstData.miAssimpInstances.size(); ++i) {
     for (size_t j = i + 1; j < mModelInstData.miAssimpInstances.size(); ++j) {
       mCollisionCandidatePairs.emplace_back(i, j);
@@ -27,113 +30,110 @@ void CollisionHander::checkForCollisions(ModelAndInstanceData& mModelInstData) {
   mModelInstData.miNumCollisions = 0;
   mModelInstData.miCollidingInstanceIds.clear();
 
-  for (const auto& pair : mCollisionCandidatePairs) {
-    mFirstInstance = mModelInstData.miAssimpInstances.at(pair.first);
-    mFirstCollShape = mFirstInstance->getCollisionShape();
+  std::shared_ptr<AssimpInstance> firstInstance = nullptr;
+  std::shared_ptr<AssimpInstance> secondInstance = nullptr;
 
-    mSecondInstance = mModelInstData.miAssimpInstances.at(pair.second);
-    mScondCollShape = mSecondInstance->getCollisionShape();
+  for (const auto& pair : mCollisionCandidatePairs) {
+    firstInstance = mModelInstData.miAssimpInstances.at(pair.first);
+    collisionShape firstCollShape = firstInstance->getCollisionShape();
+
+    secondInstance = mModelInstData.miAssimpInstances.at(pair.second);
+    collisionShape secondCollShape = secondInstance->getCollisionShape();
 
     // nothing to do if one of the collision shapes is undefined
-    if (mFirstCollShape == collisionShape::none || mScondCollShape == collisionShape::none) {
+    if (firstCollShape == collisionShape::none || secondCollShape == collisionShape::none) {
       continue;
     }
-    mFirstSettings = mFirstInstance->getInstanceSettings();
-    mFirstWorldPos = mFirstSettings.isWorldPosition;
-    mFirstIndexPos = mFirstSettings.isInstanceIndexPosition;
 
-    mSecondSettings = mSecondInstance->getInstanceSettings();
-    mSecondWorldPos = mSecondSettings.isWorldPosition;
-    mSecondIndexPos = mSecondSettings.isInstanceIndexPosition;
+    InstanceSettings firstSettings = firstInstance->getInstanceSettings();
+    glm::vec3 firstWorldPos = firstSettings.isWorldPosition;
+    int firstIndexPos = firstSettings.isInstanceIndexPosition;
 
-    glm::vec3 axisDisplayOffset = (mFirstWorldPos + mSecondWorldPos) / 2.0f;
+    InstanceSettings secondSettings = secondInstance->getInstanceSettings();
+    glm::vec3 secondWorldPos = secondSettings.isWorldPosition;
+    int secondIndexPos = secondSettings.isInstanceIndexPosition;
+
+    glm::vec3 axisDisplayOffset = (firstWorldPos + secondWorldPos) / 2.0f;
 
     // reset all values
-    mOverlayDetected = false;
-    mFirstMin = FLT_MAX;
-    mFirstMax = -FLT_MAX;
-    mSecondMin = FLT_MAX;
-    mSecondMax = -FLT_MAX;
+    float firstMin = FLT_MAX;
+    float firstMax = -FLT_MAX;
+    float secondMin = FLT_MAX;
+    float secondMax = -FLT_MAX;
 
     // check collision shape pairs
-    if (mFirstCollShape == collisionShape::sphere && mScondCollShape == collisionShape::sphere) {
+    if (firstCollShape == collisionShape::sphere && secondCollShape == collisionShape::sphere) {
       // sphere center to sphere center
 
-      glm::vec3 axis = glm::normalize(mSecondWorldPos - mFirstWorldPos);
+      glm::vec3 axis = glm::normalize(secondWorldPos - firstWorldPos);
 
       addDebugLine(
         axisDisplayOffset + mAxisDisplayHeightOffset + 2.0f * axis,
         axisDisplayOffset + mAxisDisplayHeightOffset - 2.0f * axis,
         redTransparent);
 
-      float firstCenterProjected = glm::dot(axis, mFirstWorldPos);
-      float secondCenterProjected = glm::dot(axis, mSecondWorldPos);
+      float firstCenterProjected = glm::dot(axis, firstWorldPos);
+      float firstRadius = firstInstance->getRadius();
+      firstMin = firstCenterProjected - firstRadius;
+      firstMax = firstCenterProjected + firstRadius;
 
-      float firstRadius = mFirstInstance->getRadius();
-      float secondRadius = mSecondInstance->getRadius();
-
-      mFirstMin = firstCenterProjected - firstRadius;
-      mFirstMax = firstCenterProjected + firstRadius;
-
-      mSecondMin = secondCenterProjected - secondRadius;
-      mSecondMax = secondCenterProjected + secondRadius;
+      float secondCenterProjected = glm::dot(axis, secondWorldPos);
+      float secondRadius = secondInstance->getRadius();
+      secondMin = secondCenterProjected - secondRadius;
+      secondMax = secondCenterProjected + secondRadius;
 
       addDebugLine(
-        mFirstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * firstRadius,
-        mFirstWorldPos + mAxisDisplayHeightOffset * 1.01f - axis * firstRadius,
+        firstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * firstRadius,
+        firstWorldPos + mAxisDisplayHeightOffset * 1.01f - axis * firstRadius,
         green);
 
       addDebugLine(
-        mSecondWorldPos + mAxisDisplayHeightOffset * 1.02f + axis * secondRadius,
-        mSecondWorldPos + mAxisDisplayHeightOffset * 1.02f - axis * secondRadius,
+        secondWorldPos + mAxisDisplayHeightOffset * 1.02f + axis * secondRadius,
+        secondWorldPos + mAxisDisplayHeightOffset * 1.02f - axis * secondRadius,
         green);
 
       mModelInstData.miNumCollisionAxes += 1;
 
-      /* we need to check only this case here - axis will turn around when the objects swap places */
-      if ((mFirstMin - mSecondMax > 0) || (mSecondMin - mFirstMax > 0)) {
+      if ((firstMin - secondMax > 0) || (secondMin - firstMax > 0)) {
         continue;
       } else {
-        mOverlayDetected = true;
-
         addDebugLine(
-          mSecondWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(mSecondMin, mFirstMin) - secondCenterProjected),
-          mFirstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(mFirstMax, mSecondMax) - firstCenterProjected),
+          secondWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(secondMin, firstMin) - secondCenterProjected),
+          firstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(firstMax, secondMax) - firstCenterProjected),
           red);
 
         mModelInstData.miNumCollisions++;
-        mModelInstData.miCollidingInstanceIds.insert(mFirstIndexPos);
-        mModelInstData.miCollidingInstanceIds.insert(mSecondIndexPos);
+        mModelInstData.miCollidingInstanceIds.insert(firstIndexPos);
+        mModelInstData.miCollidingInstanceIds.insert(secondIndexPos);
       }
-    } else if (mFirstCollShape != mScondCollShape) {
+    } else if (firstCollShape != secondCollShape) {
       bool overlayOnAllAxes = true;
       // can only be sphere/cube
 
       // we want to have the cube as first instance
-      if (mFirstCollShape == collisionShape::sphere) {
-        std::swap(mFirstInstance, mSecondInstance);
-        std::swap(mFirstSettings, mSecondSettings);
-        std::swap(mFirstWorldPos, mSecondWorldPos);
-        std::swap(mFirstIndexPos, mSecondIndexPos);
+      if (firstCollShape == collisionShape::sphere) {
+        std::swap(firstInstance, secondInstance);
+        std::swap(firstSettings, secondSettings);
+        std::swap(firstWorldPos, secondWorldPos);
+        std::swap(firstIndexPos, secondIndexPos);
       }
 
-      std::vector<glm::vec3> axesToCheck = mFirstInstance->getInstanceAxes();
+      std::vector<glm::vec3> axesToCheck = firstInstance->getInstanceAxes();
 
-      float sphereRadius = mSecondInstance->getRadius();
+      float sphereRadius = secondInstance->getRadius();
 
       // sphere center to nearest vertex of cube
-      std::vector<glm::vec3> cornerPosistions = mFirstInstance->getVertexPositionsNearestTo(mSecondWorldPos);
+      std::vector<glm::vec3> cornerPosistions = firstInstance->getVertexPositionsNearestTo(secondWorldPos);
 
       // check for nearest corner intersection
       glm::vec3 nearestCornerPos = cornerPosistions.at(0);
-      glm::vec3 spherePos = mSecondWorldPos;
-      glm::vec3 cornerAxis = glm::normalize(spherePos - nearestCornerPos);
+      glm::vec3 cornerAxis = glm::normalize(secondWorldPos - nearestCornerPos);
 
       axesToCheck.push_back(cornerAxis);
 
       addDebugLine(
-        mSecondWorldPos + mAxisDisplayHeightOffset * 1.02f + cornerAxis * sphereRadius,
-        mSecondWorldPos + mAxisDisplayHeightOffset * 1.02f - cornerAxis * sphereRadius,
+        secondWorldPos + mAxisDisplayHeightOffset * 1.02f + cornerAxis * sphereRadius,
+        secondWorldPos + mAxisDisplayHeightOffset * 1.02f - cornerAxis * sphereRadius,
         lightGreenTransparent);
 
       // check for nearest edge intersection
@@ -145,9 +145,9 @@ void CollisionHander::checkForCollisions(ModelAndInstanceData& mModelInstData) {
         secondNearestCornerPos + mAxisDisplayHeightOffset,
         white);
 
-      float projectedDistance = glm::dot(nearestEdgeAxis, nearestCornerPos - mSecondWorldPos);
+      float projectedDistance = glm::dot(nearestEdgeAxis, nearestCornerPos - secondWorldPos);
       glm::vec3 footPoint = nearestCornerPos - nearestEdgeAxis * projectedDistance;
-      glm::vec3 sphereToEdgeAxis = glm::normalize(footPoint - mSecondWorldPos);
+      glm::vec3 sphereToEdgeAxis = glm::normalize(footPoint - secondWorldPos);
 
       addDebugLine(
         mAxisDisplayHeightOffset + footPoint,
@@ -159,10 +159,10 @@ void CollisionHander::checkForCollisions(ModelAndInstanceData& mModelInstData) {
       mModelInstData.miNumCollisionAxes += axesToCheck.size();
 
       for (const auto& axis : axesToCheck) {
-        std::tie(mFirstMin, mFirstMax) = mFirstInstance->getMinMaxProjectedOnAxis(axis);
+        std::tie(firstMin, firstMax) = firstInstance->getMinMaxProjectedOnAxis(axis);
 
-        float cubeCenterProjected = glm::dot(axis, mFirstWorldPos);
-        float sphereCenterProjected = glm::dot(axis, mSecondWorldPos);
+        float cubeCenterProjected = glm::dot(axis, firstWorldPos);
+        float sphereCenterProjected = glm::dot(axis, secondWorldPos);
 
         addDebugLine(
           axisDisplayOffset + mAxisDisplayHeightOffset + 2.0f * axis,
@@ -170,36 +170,34 @@ void CollisionHander::checkForCollisions(ModelAndInstanceData& mModelInstData) {
           greenTransparent);
 
         addDebugLine(
-          mFirstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (mFirstMin - cubeCenterProjected),
-          mFirstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (mFirstMax - cubeCenterProjected),
+          firstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (firstMin - cubeCenterProjected),
+          firstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (firstMax - cubeCenterProjected),
           cyan);
 
-        mSecondMin = sphereCenterProjected - sphereRadius;
-        mSecondMax = sphereCenterProjected + sphereRadius;
+        secondMin = sphereCenterProjected - sphereRadius;
+        secondMax = sphereCenterProjected + sphereRadius;
 
-        if ((mFirstMin - mSecondMax > 0) || (mSecondMin - mFirstMax > 0)) {
+        if ((firstMin - secondMax > 0) || (secondMin - firstMax > 0)) {
           overlayOnAllAxes = false;
         } else {
           addDebugLine(
-            mFirstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(mFirstMax, mSecondMax) - cubeCenterProjected),
-            mFirstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(mSecondMin, mFirstMin) - cubeCenterProjected),
+            firstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(firstMax, secondMax) - cubeCenterProjected),
+            firstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(secondMin, firstMin) - cubeCenterProjected),
             red);
         }
       }
 
       if (overlayOnAllAxes) {
-        mOverlayDetected = true;
-
         mModelInstData.miNumCollisions++;
-        mModelInstData.miCollidingInstanceIds.insert(mFirstIndexPos);
-        mModelInstData.miCollidingInstanceIds.insert(mSecondIndexPos);
+        mModelInstData.miCollidingInstanceIds.insert(firstIndexPos);
+        mModelInstData.miCollidingInstanceIds.insert(secondIndexPos);
       }
     } else {
       bool overlayOnAllAxes = true;
       // must be cube/cube at this point
 
-      std::vector<glm::vec3> firstAxes = mFirstInstance->getInstanceAxes();
-      std::vector<glm::vec3> secondAxes = mSecondInstance->getInstanceAxes();
+      std::vector<glm::vec3> firstAxes = firstInstance->getInstanceAxes();
+      std::vector<glm::vec3> secondAxes = secondInstance->getInstanceAxes();
 
       // first cube axes
       for (const auto& axis : firstAxes) {
@@ -245,11 +243,11 @@ void CollisionHander::checkForCollisions(ModelAndInstanceData& mModelInstData) {
       mModelInstData.miNumCollisionAxes += axesToCheck.size();
 
       for (const auto& axis : axesToCheck) {
-        std::tie(mFirstMin, mFirstMax) = mFirstInstance->getMinMaxProjectedOnAxis(axis);
-        std::tie(mSecondMin, mSecondMax) = mSecondInstance->getMinMaxProjectedOnAxis(axis);
+        std::tie(firstMin, firstMax) = firstInstance->getMinMaxProjectedOnAxis(axis);
+        std::tie(secondMin, secondMax) = secondInstance->getMinMaxProjectedOnAxis(axis);
 
-        float firstCubeCenterProjected = glm::dot(axis, mFirstWorldPos);
-        float secondCubeCenterProjected = glm::dot(axis, mSecondWorldPos);
+        float firstCubeCenterProjected = glm::dot(axis, firstWorldPos);
+        float secondCubeCenterProjected = glm::dot(axis, secondWorldPos);
 
         addDebugLine(
           axisDisplayOffset + mAxisDisplayHeightOffset + 2.0f * axis,
@@ -257,36 +255,34 @@ void CollisionHander::checkForCollisions(ModelAndInstanceData& mModelInstData) {
           greenTransparent);
 
         addDebugLine(
-          mFirstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (mFirstMin - firstCubeCenterProjected),
-          mFirstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (mFirstMax - firstCubeCenterProjected),
+          firstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (firstMin - firstCubeCenterProjected),
+          firstWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (firstMax - firstCubeCenterProjected),
           cyanTransparent);
 
         addDebugLine(
-          mSecondWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (mSecondMin - secondCubeCenterProjected),
-          mSecondWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (mSecondMax - secondCubeCenterProjected),
+          secondWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (secondMin - secondCubeCenterProjected),
+          secondWorldPos + mAxisDisplayHeightOffset * 1.01f + axis * (secondMax - secondCubeCenterProjected),
           pinkTransparent);
 
-        if ((mFirstMin - mSecondMax > 0) || (mSecondMin - mFirstMax > 0)) {
+        if ((firstMin - secondMax > 0) || (secondMin - firstMax > 0)) {
           overlayOnAllAxes = false;
         } else {
           addDebugLine(
-            mFirstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(mFirstMax, mSecondMax) - firstCubeCenterProjected),
-            mFirstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(mSecondMin, mFirstMin) - firstCubeCenterProjected),
+            firstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(firstMax, secondMax) - firstCubeCenterProjected),
+            firstWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(secondMin, firstMin) - firstCubeCenterProjected),
             red);
 
           addDebugLine(
-            mSecondWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(mFirstMax, mSecondMax) - secondCubeCenterProjected),
-            mSecondWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(mSecondMin, mFirstMin) - secondCubeCenterProjected),
+            secondWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::min(firstMax, secondMax) - secondCubeCenterProjected),
+            secondWorldPos + mAxisDisplayHeightOffset * 1.015f + axis * (std::max(secondMin, firstMin) - secondCubeCenterProjected),
             red);
         }
       }
 
       if (overlayOnAllAxes) {
-        mOverlayDetected = true;
-
         mModelInstData.miNumCollisions++;
-        mModelInstData.miCollidingInstanceIds.insert(mFirstIndexPos);
-        mModelInstData.miCollidingInstanceIds.insert(mSecondIndexPos);
+        mModelInstData.miCollidingInstanceIds.insert(firstIndexPos);
+        mModelInstData.miCollidingInstanceIds.insert(secondIndexPos);
       }
     }
   }

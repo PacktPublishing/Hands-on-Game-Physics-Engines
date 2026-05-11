@@ -327,6 +327,9 @@ std::vector<glm::vec3> AssimpModel::getVertexPositionsNearestTo(glm::mat4 instan
   auto last = std::unique(result.begin(), result.end());
   result.erase(last, result.end());
 
+  // keepreturn just the first two values;
+  result.resize(2);
+
   return result;
 }
 
